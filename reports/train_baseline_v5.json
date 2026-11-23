@@ -1,0 +1,19 @@
+{
+  "name": "baseline_v5",
+  "elapsed_min": 70.67,
+  "epochs": 30,
+  "imgsz": 1280,
+  "batch": 4,
+  "n_train_images": null,
+  "timestamp": "2026-11-23T19:19:23",
+  "val_seg_map50": 0.9566062880324545,
+  "val_seg_map50_95": 0.5291393201480086,
+  "val_per_class": {
+    "scratch": 0.5291393201480086
+  },
+  "test_seg_map50": 0.9176495726495727,
+  "test_seg_map50_95": 0.48313306848380383,
+  "test_per_class": {
+    "scratch": 0.48313306848380383
+  }
+}

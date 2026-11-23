@@ -32,6 +32,9 @@ DATABASE_URL = os.getenv("DV_DATABASE_URL", f"sqlite:///{(DATA_DIR / 'defect.db'
 MAX_UPLOAD_MB = int(os.getenv("DV_MAX_UPLOAD_MB", "16"))
 
 # 阈值：低于它的框直接丢掉（后续按产线要求再调）
+# 0.25 不是拍的：val+test 40 张里，0.25 时预测框数 39 == 真值框数 39；
+# 0.20 多报 4 个、0.15 多报 8 个、0.35 开始漏。图像级「0%/0%」的平台是 0.05~0.35，
+# 但那个指标看不见重复框，所以按框数选 0.25（见 reports/threshold_sweep_v4_val.md）。
 DEFAULT_CONF = float(os.getenv("DV_DEFAULT_CONF", "0.25"))
 
 # ---------- 安全开关 ----------

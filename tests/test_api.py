@@ -412,7 +412,10 @@ def test_record_carries_fingerprint(client):
     assert "model_sha" in rec and "imgsz" in rec and "conf_thr" in rec
     assert rec["model_sha"] is None      # Mock 没有模型文件，就不许有摘要
     assert rec["imgsz"] is None          # Mock 不做 letterbox，也不许有尺寸
-    assert rec["conf_thr"] == 0.25       # 阈值是真实生效的值，必须记下来
+    # 阈值是真实生效的值，必须记下来。用配置里的默认值比对，
+    # 不要写死 0.25 —— 默认值改一次（比如按框数从 0.2 调回 0.25）这条用例就假失败。
+    from src.service import config as _cfg
+    assert rec["conf_thr"] == _cfg.DEFAULT_CONF
 
 
 def test_report_filters_by_model_sha(client):
