@@ -124,13 +124,27 @@ def sweep(items: list[dict], t: float) -> dict:
 
 
 def pick(rows: list[dict], max_miss: float) -> dict:
-    """在「漏检率不超过上限」的约束下，挑过杀率最低的阈值。"""
+    """在「漏检率不超过上限」的约束下挑阈值。
+
+    注意：这里**不是**取最低的那个阈值。
+    很多情况下 0.05~0.35 一整段的漏检/过杀都相同（都 0%），
+    组成一个「平台」。取平台最低端等于白白让出一截余量 ——
+    阈值取得越低，陌生的图上越容易多报，过杀会悄悄涨上去。
+    所以取平台的**中位**，把余量留在两边。
+    """
     ok = [r for r in rows if not np.isnan(r["miss"]) and r["miss"] <= max_miss]
-    if ok:
-        return min(ok, key=lambda r: (r["over"], r["t"]))
-    # 一条都达不到，那就退而求其次：漏检优先
-    ok = [r for r in rows if not np.isnan(r["miss"])]
-    return min(ok, key=lambda r: (r["miss"], r["over"])) if ok else rows[0]
+    if not ok:
+        # 一条都达不到，那就退而求其次：漏检优先
+        ok = [r for r in rows if not np.isnan(r["miss"])]
+        return min(ok, key=lambda r: (r["miss"], r["over"])) if ok else rows[0]
+
+    min_over = min(r["over"] for r in ok)
+    plateau = [r for r in ok if abs(r["over"] - min_over) < 1e-9]
+    ts = sorted(r["t"] for r in plateau)
+    mid_t = ts[len(ts) // 2]
+    best = dict(next(r for r in plateau if r["t"] == mid_t))
+    best["plateau"] = (ts[0], ts[-1], len(ts))
+    return best
 
 
 def plot(rows: list[dict], items: list[dict], best: dict, out: Path) -> None:
@@ -236,6 +250,12 @@ def main() -> None:
         f"推荐阈值 {best['t']:.2f}：漏检 {best['miss']:.0f}%，过杀 {best['over']:.0f}%，"
         f"准确率 {best['acc']:.0f}%（约束：漏检 ≤ {args.max_miss:.0f}%）"
     )
+    if best.get("plateau"):
+        lo, hi, n = best["plateau"]
+        print(
+            f"  ↳ 平台：{lo:.2f} ~ {hi:.2f} 共 {n} 个阈值，指标完全相同；"
+            f"取平台中位 {best['t']:.2f}，不是取最低端"
+        )
 
     out_csv.parent.mkdir(parents=True, exist_ok=True)
     with out_csv.open("w", newline="", encoding="utf-8-sig") as f:
@@ -256,8 +276,9 @@ def main() -> None:
 - 集合：{', '.join(args.splits)}（共 {len(items)} 张：缺陷 {n_ng} 张、良品 {n_ok} 张）
 - 推荐阈值：**{best['t']:.2f}**
 - 该阈值下：漏检 **{best['miss']:.0f}%**，过杀 **{best['over']:.0f}%**，准确率 {best['acc']:.0f}%
-
-选阈值的规则：漏检率不超过 {args.max_miss:.0f}% 的前提下，取过杀率最低。
+{f"- 平台：{best['plateau'][0]:.2f} ~ {best['plateau'][1]:.2f}（{best['plateau'][2]} 个阈值指标完全相同）；取中位是刻意为之，不是取最低端" + chr(10) if best.get("plateau") else ""}
+选阈值的规则：漏检率不超过 {args.max_miss:.0f}% 的前提下，取过杀率最低；
+若一整段阈值指标相同（平台），取平台**中位**，把余量留在两边 —— 取最低端会让陌生图上过杀悄悄涨。
 理由：漏检的代价是缺陷流到客户手上，过杀的代价是多看两眼，两者不对等。
 
 > 口径提醒：上面所有指标都是在 `{', '.join(args.splits)}` 上算出来的。
