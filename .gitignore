@@ -50,3 +50,7 @@ src/csharp/**/obj/
 
 # 量化实验产物（每个 3~4 MB，不进仓库）
 models/_exp/
+
+# soak raw data: 24h run is ~1MB / ~12k lines; keep the report, not the raw jsonl
+# regenerate with: python scripts/soak_cpp.py --report <file>
+reports/soak_cpp_*.jsonl
