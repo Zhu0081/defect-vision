@@ -54,3 +54,10 @@ models/_exp/
 # soak raw data: 24h run is ~1MB / ~12k lines; keep the report, not the raw jsonl
 # regenerate with: python scripts/soak_cpp.py --report <file>
 reports/soak_cpp_*.jsonl
+
+# Local training artifacts and personal documents
+src/service/*.onnx
+src/service/*.npz
+/six.pt
+/*.docx
+/*.pdf

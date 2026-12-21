@@ -51,3 +51,11 @@ def client():
     """
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def steel_weights():
+    folder = ROOT / "src" / "service"
+    files = ("steel.npz", "steel6.onnx", "regions6.onnx", "fine6.onnx")
+    if any(not (folder / name).is_file() for name in files):
+        pytest.skip("Train local steel models first (docs/steel-six.md)")

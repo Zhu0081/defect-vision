@@ -27,7 +27,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Request,
+from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException,
                      UploadFile)
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -114,10 +114,46 @@ def require_token(x_api_token: str | None = Header(default=None)) -> None:
         )
 
 
+async def decode_upload(file: UploadFile, mode: int) -> np.ndarray:
+    limit = config.MAX_UPLOAD_MB * 1024 * 1024
+    too_big = f"文件超过 {config.MAX_UPLOAD_MB} MB"
+
+    # Content-Length 包含整个表单。先检查解析器统计的文件大小，再限量读取。
+    if file.size is not None and file.size > limit:
+        raise HTTPException(status_code=413, detail=too_big)
+    raw = await file.read(limit + 1)
+    if len(raw) > limit:
+        raise HTTPException(status_code=413, detail=too_big)
+
+    if not raw:
+        raise HTTPException(status_code=400, detail="空文件")
+
+    try:
+        img = await run_in_threadpool(cv2.imdecode, np.frombuffer(raw, np.uint8), mode)
+    except cv2.error as exc:
+        raise HTTPException(status_code=400, detail="图像解码失败，请检查文件格式和尺寸") from exc
+    if img is None:
+        raise HTTPException(status_code=400, detail="不是可解码的图像（jpg/png？）")
+
+    return img
+
+
+@app.post("/steel/screen", dependencies=[Depends(require_token)])
+async def screen_steel(file: UploadFile = File(...)):
+    """钢带纹理离线复核，不写入生产判定表。"""
+    from .steel import screen
+    gray = await decode_upload(file, cv2.IMREAD_GRAYSCALE)
+    try:
+        return await run_in_threadpool(screen, gray)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail="缺少钢带模型，请按 docs/steel-six.md 准备权重") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.post("/detect", response_model=schemas.DetectResponse,
           dependencies=[Depends(require_token)])
 async def detect(
-    request: Request,
     file: UploadFile = File(..., description="待检测图像（jpg/png）"),
     batch_id: str | None = Form(None, description="批次号，不传自动生成"),
     part_id: str | None = Form(None, description="工件件号"),
@@ -126,37 +162,7 @@ async def detect(
 ) -> schemas.DetectResponse:
     t0 = time.perf_counter()
 
-    # 上传大小必须「边读边拦」，不能先 file.read() 再判断。
-    # 因为 read() 会把整个文件一次性读进内存：别人传 2GB，进程先吃掉 2GB 才回一个 413。
-    limit = config.MAX_UPLOAD_MB * 1024 * 1024
-    too_big = f"文件超过 {config.MAX_UPLOAD_MB} MB"
-
-    # 第一道闸：看请求头声明的大小（便宜，但客户端可以撒谎）
-    declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > limit:
-        raise HTTPException(status_code=413, detail=too_big)
-
-    # 第二道闸：分块读，边读边累加（不信任请求头）
-    # 注意：Starlette 的 UploadFile 没有 .stream()，只有 await read(size)，
-    # 所以这里手动循环读 64KB 一块，读到空字节为止。
-    chunks: list[bytes] = []
-    size = 0
-    while True:
-        chunk = await file.read(64 * 1024)
-        if not chunk:
-            break
-        size += len(chunk)
-        if size > limit:
-            raise HTTPException(status_code=413, detail=too_big)
-        chunks.append(chunk)
-    raw = b"".join(chunks)
-
-    if not raw:
-        raise HTTPException(status_code=400, detail="空文件")
-
-    img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-    if img is None:
-        raise HTTPException(status_code=400, detail="不是可解码的图像（jpg/png？）")
+    img = await decode_upload(file, cv2.IMREAD_COLOR)
 
     # 推理是 CPU 密集的，必须丢线程池，否则会卡住整个事件循环
     det = app.state.detector

@@ -424,3 +424,51 @@ def test_report_filters_by_model_sha(client):
     assert body["filters"]["model_sha"] == "deadbeef0000"
     assert body["total_inspections"] == 0
     assert body["samples"]["labeled"] == 0
+
+
+def test_exact_upload_limit(client):
+    # The multipart envelope and part ID do not count toward the file limit.
+    blob = _png_bytes().ljust(1024 * 1024, b"\0")
+    for extra, expected in [(b"", 200), (b"x", 413)]:
+        response = client.post("/detect", data={"part_id": "boundary"},
+                               files={"file": ("limit.png", blob + extra, "image/png")})
+        assert response.status_code == expected, response.text
+
+
+def test_steel_screen(steel_weights, client):
+    page = client.get("/static/steel.html")
+    assert page.status_code == 200
+    assert "/steel/screen" in page.text
+    before = client.get("/report").json()["total_inspections"]
+    img = np.full((200, 200), 120, np.uint8)
+    for data, status in [(b"bad", 400), (cv2.imencode(".png", img)[1].tobytes(), 422)]:
+        assert client.post("/steel/screen", files={"file": ("x.png", data)}).status_code == status
+    img[:, 100:102] = 10
+    data = cv2.imencode(".png", img)[1].tobytes()
+    response = client.post("/steel/screen", files={"file": ("x.png", data)})
+    assert response.status_code == 200
+    assert isinstance(response.json()["scratch"], bool)
+    assert response.json()["width"] == 200
+    assert client.get("/report").json()["total_inspections"] == before
+
+
+def test_steel_regions_scale_and_rotation(steel_weights):
+    from src.service.steel import regions, screen
+    gray = np.full((200, 400), 70, np.uint8)
+    gray[63:67, 40:380] = 210
+    boxes = regions(gray)
+    assert len(boxes) == 1
+    x, y, right, bottom = boxes[0]
+    assert 0 <= x <= 40 < 380 <= right <= 400
+    assert 0 <= y <= 63 < 67 <= bottom <= 200
+    rotated = cv2.rotate(gray, cv2.ROTATE_90_CLOCKWISE)
+    assert regions(rotated) == [[200-bottom, x, 200-y, right]]
+    assert screen(gray)["scratch"] == screen(rotated)["scratch"]
+
+
+def test_steel_one_to_one():
+    from scripts.evaluate_steel import matches
+    box = [1, 2, 20, 30]
+    assert matches([box, box], [box]) == 1
+    assert matches([box], [box, box]) == 1
+    assert matches([[50, 60, 90, 99]], [box]) == 0

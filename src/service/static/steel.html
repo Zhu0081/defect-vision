@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>钢带六类缺陷复核 | Defect Vision</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1150px;background:#101921;color:#e8f0f4;font:15px/1.6 system-ui;padding:26px}
+header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #324250;padding-bottom:16px}
+a,b{color:#5de0c3}h1{font-size:30px;margin:22px 0 0}p,small,footer{color:#abc0cf}
+button,input{font:inherit;background:#223443;color:inherit;border:1px solid #405466;border-radius:6px;padding:8px 14px;max-width:100%}
+button{cursor:pointer}button:disabled{opacity:.45;cursor:default}#pick{background:#5de0c3;color:#0a2529;font-weight:bold}
+main{display:grid;grid-template-columns:1.2fr 1fr;gap:18px;margin:22px 0}section{border:1px solid #344452;border-radius:10px;overflow:hidden;background:#18252f;min-width:0}
+#stage{display:grid;place-items:center;height:395px;background:radial-gradient(#263746 1px,transparent 1px) 0 0/16px 16px,#0a1117}
+canvas,video{max-width:100%;max-height:390px}
+#sizes{padding:0 18px 12px;color:#ffc067;font-variant-numeric:tabular-nums}
+#stage canvas{width:auto;height:auto}footer,strong{display:block;padding:14px 18px;overflow-wrap:anywhere}
+#list{height:390px;overflow:auto}#list button{border:0;border-top:1px solid #354552;border-radius:0;background:none;width:100%;display:flex;justify-content:space-between;gap:8px;text-align:left}
+#list button.selected{background:#304354}span{overflow-wrap:anywhere}em{font-style:normal;overflow-wrap:anywhere;color:#aec3d3}.warn{color:#ffc067}
+@media(max-width:750px){main{grid-template-columns:1fr}body{padding:14px}#stage{height:300px}canvas,video{max-height:295px}}
+</style>
+<header><b>DV　/　钢带表面检测</b><a href="/">返回通用检测</a></header>
+<h1>六类缺陷复核台</h1>
+<p>适用于接近 NEU 热轧钢带的方形纹理图。橙框为复核区域，尺寸为框宽 × 高（像素），不能判定合格。结果仅保留在当前页面。</p>
+<nav><input id="files" type="file" accept="image/png,image/jpeg" multiple hidden>
+<button id="pick">选择图片 · 支持多选</button><button id="camera">开启相机</button><button id="snap" disabled>拍照筛查</button><button id="loop" disabled>连续采样 · 最多 60 帧</button>
+<button id="stop" disabled>停止采样 / 批次</button><button id="save" disabled>导出 CSV</button>
+<input type="password" id="token" placeholder="API 令牌（如已启用）" autocomplete="off" size="20"></nav>
+<main><section><div id="stage"><span id="empty">选择钢带局部图，或开启相机拍摄</span><canvas hidden aria-label="候选区域预览" id="preview"></canvas><video hidden muted autoplay playsinline id="live"></video></div>
+<footer id="detail" role="status">等待图像</footer><div id="sizes"></div></section>
+<section><strong id="counts">本次记录　0</strong><div id="list"></div></section></main>
+<small>热轧钢带　/　龟裂、夹杂、斑块、麻点、氧化皮压入、划痕。支持一图多类，类别与位置均需人工复核。未检出不能判定合格。</small>
+<script>
+const el=id=>document.getElementById(id), live=el('live'), img=el('preview'), rows=[];
+let cancelled=false, stream=null, current=null, sampling=false, view=0;
+function closeCam(){
+  stream?.getTracks().forEach(t=>t.stop());
+  stream=null;live.srcObject=null;live.hidden=true;el('snap').disabled=el('loop').disabled=true;
+  el('camera').textContent='开启相机';img.hidden=!current;el('empty').hidden=!!current;
+}
+window.addEventListener('pagehide',closeCam);
+el('camera').onclick=async()=>{
+  if(stream){closeCam();if(current)show(current);return}
+  el('camera').disabled=true;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    view++;el('sizes').textContent='';el('detail').textContent='取画面中心正方形 · 连续模式每次返回后等待 1 秒';live.srcObject=stream;live.hidden=false;img.hidden=true;el('empty').hidden=true;
+    el('camera').textContent='关闭相机';el('snap').disabled=el('loop').disabled=false;
+    stream.getVideoTracks()[0].onended=closeCam;
+  }catch(e){closeCam();el('detail').textContent='相机不可用，请检查权限并通过 localhost 或 HTTPS 访问'}
+  finally{el('camera').disabled=false}
+};
+async function* frames(limit){
+  for(let i=0;i<limit && stream && !cancelled;i++){
+    if(i)await new Promise(resolve=>setTimeout(resolve,1000));
+    if(!stream || cancelled)return;
+    if(live.readyState<2)throw Error('相机画面尚未就绪，请重新开启');
+    const c=document.createElement('canvas'),s=Math.min(live.videoWidth,live.videoHeight);
+    c.width=c.height=s;
+    c.getContext('2d').drawImage(live,(live.videoWidth-s)/2,(live.videoHeight-s)/2,s,s,0,0,s,s);
+    const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));
+    if(!blob)throw Error('相机图像编码失败');
+    yield new File([blob],Date.now()+'.png',{type:'image/png'});
+  }
+}
+el('snap').onclick=()=>run(frames(1),true);
+el('loop').onclick=()=>run(frames(60),true);
+function show(row){
+  if(!sampling)closeCam();
+  live.hidden=true;
+  const ticket=++view;
+  current=row;img.hidden=true;el('empty').hidden=true;
+  const source=new Image(),url=URL.createObjectURL(row.file);
+  source.onload=()=>{
+    URL.revokeObjectURL(url);
+    if(ticket!==view)return;
+    const scale=Math.min(1600/source.naturalWidth,1200/source.naturalHeight,3);
+    img.width=Math.round(source.naturalWidth*scale);img.height=Math.round(source.naturalHeight*scale);
+    const ctx=img.getContext('2d');ctx.drawImage(source,0,0,img.width,img.height);
+    ctx.strokeStyle='#ffad33';ctx.fillStyle='#ffbe56';ctx.lineWidth=3;ctx.font='bold 18px system-ui';
+    row.boxes.forEach(([x,y,r,b],i)=>{
+      ctx.strokeRect(x*scale,y*scale,(r-x)*scale,(b-y)*scale);
+      const label=(i+1)+' '+row.tags[i];
+      const left=Math.max(0,Math.min(x*scale,img.width-ctx.measureText(label).width-8));
+      const top=Math.max(0,y*scale-24);
+      ctx.fillStyle='#111';ctx.fillRect(left,top,ctx.measureText(label).width+8,24);
+      ctx.fillStyle='#ffbe56';ctx.fillText(label,left+4,top+19);
+    });
+    img.hidden=false;
+  };
+  source.onerror=()=>{URL.revokeObjectURL(url);if(ticket===view)el('detail').textContent+=' · 无法预览'};
+  source.src=url;
+  el('sizes').textContent=row.boxes.map(([x,y,r,b],i)=>'#'+(i+1)+' '+row.tags[i]+'　'+(r-x)+' × '+(b-y)+' px').join('　') ||
+    (row.status.startsWith('疑似')?'未定位，请复核整图':'');
+  el('detail').textContent=row.file.name+' · '+row.status+' · '+row.note;
+  document.querySelector('.selected')?.classList.remove('selected');row.btn.classList.add('selected');
+}
+async function run(files,fromCam=false){
+  sampling=fromCam;
+  if(!sampling)closeCam();
+  cancelled=false;
+  el('snap').disabled=el('loop').disabled=true;
+  el('pick').disabled=el('camera').disabled=true;el('stop').disabled=false;
+  try{
+    for await(const file of files){
+      if(cancelled)break;
+      const fd=new FormData();fd.append('file',file);
+      const row={file,boxes:[],tags:[],model:'',btn:document.createElement('button'),status:'失败',note:''};
+      try{
+        const headers={},token=el('token').value.trim();
+        if(token)headers['X-API-Token']=token;
+        const r=await fetch('/steel/screen',{method:'POST',body:fd,headers,signal:AbortSignal.timeout(30000)});
+        const j=await r.json();
+        if(!r.ok)throw Error(j.detail || r.status);
+        row.boxes=j.boxes||[];row.tags=j.box_labels||[];row.model=j.model;
+        row.status=j.labels.length?'疑似'+j.labels.join('、'):'未检出';
+        row.note=j.width+' × '+j.height+(j.width!==j.height?' · 非方图，请复核裁剪':'');
+      }catch(e){row.note=e.message;if(sampling)cancelled=true}
+      const name=document.createElement('span'),tag=document.createElement('em');
+      name.textContent=file.name;tag.textContent=row.status;
+      if(row.status!=='未检出')tag.className='warn';
+      row.btn.append(name,tag);row.btn.onclick=()=>show(row);el('list').prepend(row.btn);
+      rows.push(row);show(row);el('save').disabled=false;
+      el('counts').textContent='累计 '+rows.length+'　疑似 '+rows.filter(x=>x.status.startsWith('疑似')).length+'　失败 '+rows.filter(x=>x.status==='失败').length;
+    }
+  }catch(e){el('detail').textContent=e.message}
+  finally{if(sampling)closeCam();sampling=false;el('pick').disabled=el('camera').disabled=false;el('stop').disabled=true}
+}
+el('stop').onclick=()=>{cancelled=true;if(sampling)closeCam()};
+el('pick').onclick=()=>el('files').click();
+el('files').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';if(files.length)run(files)};
+el('save').onclick=()=>{
+  const cell=s=>'"'+s.replace(/^([\s]*[=+@-])/,"'$1").replaceAll('"','""')+'"';
+  const csv=['文件,筛查结果,备注,模型,候选框xyxy像素,逐框类别',...rows.map(r=>[r.file.name,r.status,r.note,r.model,JSON.stringify(r.boxes),r.tags.join("|")].map(cell).join(','))];
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv.join('\r\n')],{type:'text/csv'}));
+  a.download='steel-'+Date.now()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+</script></html>

@@ -72,6 +72,9 @@ namespace DefectVision.UI
             btnDetect = MakeButton("开始检测", 368, Color.FromArgb(28, 92, 168), Color.White);
             btnDetect.Click += BtnDetect_Click;
             Controls.Add(btnDetect);
+            var steel = MakeButton("钢带复核", 530, Color.FromArgb(18, 72, 88), Color.White);
+            steel.Click += (_, _) => new SteelForm().Show(this);
+            Controls.Add(steel);
 
             picBox = new PictureBox
             {
@@ -108,6 +111,8 @@ namespace DefectVision.UI
             }
         }
 
+        [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(btnBatch), nameof(btnExport), nameof(btnHistory),
+            nameof(txtLight), nameof(txtPart), nameof(txtConf), nameof(lstHist))]
         private void BuildRightPanel()
         {
             Label pTitle = new Label
