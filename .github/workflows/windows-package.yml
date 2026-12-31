@@ -1,0 +1,53 @@
+name: Windows portable package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            requirements-demo.txt
+            packaging/requirements-windows.txt
+      - name: Install build dependencies
+        run: |
+          python -m pip install -r packaging/requirements-windows.txt
+          python -m pip install "onnx>=1.17,<2"
+      - name: Freeze portable Windows application
+        run: python -m PyInstaller --noconfirm --clean packaging/DefectVision.spec
+      - name: Smoke-test actual packaged executable
+        run: python packaging/smoke_portable.py dist/DefectVision/DefectVision.exe
+      - name: Include instructions and code license
+        shell: pwsh
+        run: |
+          Copy-Item docs/windows-release.md dist/DefectVision/README-zh.md
+          Copy-Item LICENSE dist/DefectVision/LICENSE
+          python packaging/collect_notices.py dist/DefectVision/third-party-notices
+          git rev-parse HEAD | Out-File dist/DefectVision/source-commit.txt -Encoding utf8
+          $packages = python -m pip freeze
+          $packages | Out-File -FilePath dist/DefectVision/build-dependencies.txt -Encoding utf8
+          Compress-Archive -Path dist/DefectVision -DestinationPath DefectVision-Windows-x64.zip
+          (Get-FileHash DefectVision-Windows-x64.zip -Algorithm SHA256).Hash | Out-File DefectVision-Windows-x64.sha256
+      - name: Store verified package artifact (no automatic release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: DefectVision-Windows-x64
+          path: |
+            DefectVision-Windows-x64.zip
+            DefectVision-Windows-x64.sha256
+          if-no-files-found: error
+          retention-days: 14

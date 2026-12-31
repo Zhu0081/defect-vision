@@ -190,7 +190,7 @@
 <header>
   <div>
     <h1>工业表面缺陷检测 · 在线演示</h1>
-    <div class="sub">YOLO11n-seg → ONNX Runtime CPU → FastAPI → PostgreSQL</div>
+    <div class="sub" id="model-info">ONNX Runtime CPU → FastAPI → 检测记录</div>
   </div>
   <div class="spacer"></div>
   <a style="color:#38bdf8;margin-right:18px" href="/static/steel.html">钢带六类缺陷复核 →</a>
@@ -223,7 +223,7 @@
     <div class="params">
       <label>光源<input id="light" value="side" maxlength="8"></label>
       <label>件号<input id="part" value="001" maxlength="8"></label>
-      <label>阈值<input id="conf" type="number" step="0.05" min="0" max="1" value="0.25" title="0.25 是框数与真值相等的那一档；更低会多报，更高开始漏"></label>
+      <label>阈值<input id="conf" type="number" step="0.05" min="0" max="1" value="0.25" title="置信度过滤阈值。不同模型需要独立验证漏检与误检，0.25 不是通用最优值。"></label>
     </div>
 
     <button id="go" disabled>开始检测</button>
@@ -291,6 +291,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const LABELS = {scratch:"划痕", stain:"脏污", missing:"缺件", deform:"变形破损"};
+const labelText = name => Object.prototype.hasOwnProperty.call(LABELS, name) ? LABELS[name] : name;
 
 /* ---------- AI 报告 ---------- */
 // 记住当前这次检测的 id：报告是按「检测记录」生成的，不是按图片文件
@@ -359,6 +360,11 @@ async function loadHealth(){
     const chip = $('chip');
     chip.textContent = (j.is_mock ? '⚠ Mock 模型（结果是假的）' : '● 真模型 ' + j.model_name) + ' · ' + j.db;
     chip.className = 'chip ' + (j.is_mock ? 'mock' : 'real');
+    const names = (j.class_names || []).map(labelText);
+    chip.title = '类别：' + names.join('、') + (j.imgsz ? ' · 输入 ' + j.imgsz + '×' + j.imgsz : '');
+    $('model-info').textContent = (j.is_mock ? '模拟流程' : (j.model_type === 'segment' ? '分割模型' : '检测模型'))
+      + (j.imgsz ? ' · ' + j.imgsz + '×' + j.imgsz : '') + ' · 类别 ' + names.slice(0, 4).join('、')
+      + (names.length > 4 ? ' 等 ' + names.length + ' 类' : '');
     $('demo-samples').hidden = !j.is_mock;
   }catch(e){
     $('demo-samples').hidden = true;
@@ -541,7 +547,9 @@ function render(j, opts){
     el.style.top    = (y1*100) + '%';
     el.style.width  = ((x2-x1)*100) + '%';
     el.style.height = ((y2-y1)*100) + '%';
-    el.innerHTML = '<b>' + (LABELS[d.label] || d.label) + ' ' + d.score.toFixed(2) + '</b>';
+    const tag = document.createElement('b');
+    tag.textContent = labelText(d.label) + ' ' + d.score.toFixed(2);
+    el.appendChild(tag);
     ov.appendChild(el);
   });
 
@@ -556,7 +564,7 @@ function render(j, opts){
   }else{
     wrap.innerHTML =
       '<table><thead><tr><th>缺陷</th><th class="num">置信度</th><th class="num">位置 (x1,y1,x2,y2)</th></tr></thead><tbody>'
-      + j.items.map(d => '<tr><td>' + (LABELS[d.label] || d.label) + '</td>'
+      + j.items.map(d => '<tr><td>' + esc(labelText(d.label)) + '</td>'
           + '<td class="num">' + d.score.toFixed(3) + '</td>'
           + '<td class="num" style="font-size:11.5px;color:#64748b">'
           + d.box.map(x => x.toFixed(3)).join(', ') + '</td></tr>').join('')

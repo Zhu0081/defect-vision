@@ -54,9 +54,9 @@ INDEX_HTML = STATIC_DIR / "index.html"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """启动时做的事：建目录、建表、加载模型。只做一次，不是每个请求做一次。"""
+    app.state.detector = build_detector(config.MODEL_PATH, conf=config.DEFAULT_CONF)
     db_name = db.init_db()
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    app.state.detector = build_detector(config.MODEL_PATH, conf=config.DEFAULT_CONF)
     app.state.db_name = db_name
     log.info(
         "[startup] 数据库=%s 模型=%s mock=%s 上传目录=%s",
@@ -93,6 +93,10 @@ def health() -> schemas.HealthResponse:
         model_name=det.name,
         is_mock=det.is_mock,
         upload_dir=str(config.UPLOAD_DIR),
+        model_type=det.model_type,
+        class_names=list(det.labels),
+        imgsz=det.imgsz,
+        model_sha=det.model_sha,
     )
 
 
@@ -168,7 +172,11 @@ async def detect(
     det = app.state.detector
     # conf 必须传进去：之前这里漏了这个参数，导致页面上的「阈值」输入框
     # 收得到、校验得到，但完全不影响结果（一个纯粹的装饰品）。
-    detections = await run_in_threadpool(det.predict, img, conf)
+    try:
+        detections = await run_in_threadpool(det.predict, img, conf)
+    except Exception:
+        log.exception("[detect] 推理失败，未生成判定")
+        raise HTTPException(status_code=503, detail="模型推理失败，未生成判定或检测记录") from None
 
     # 落盘：按日期分目录，避免一个目录几万张图
     day = datetime.now().strftime("%Y%m%d")
@@ -176,11 +184,19 @@ async def detect(
     sub.mkdir(parents=True, exist_ok=True)
     name = f"{uuid.uuid4().hex[:16]}.jpg"
     path = sub / name
-    ok = await run_in_threadpool(
-        cv2.imwrite, str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 92]
-    )
-    if not ok:
-        raise HTTPException(status_code=500, detail="图像写入失败")
+    # cv2.imwrite 在部分 Windows 环境无法处理含中文等 Unicode 的路径。
+    # 先编码到内存，再由 pathlib 写本地文件，不依赖 OpenCV 的路径编码。
+    try:
+        ok, encoded = await run_in_threadpool(
+            cv2.imencode, ".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92]
+        )
+        if not ok:
+            raise OSError("JPEG encoding failed")
+        await run_in_threadpool(path.write_bytes, encoded.tobytes())
+    except (OSError, cv2.error):
+        path.unlink(missing_ok=True)
+        log.exception("[detect] 图像写入失败")
+        raise HTTPException(status_code=500, detail="图像写入失败") from None
 
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
     items = [

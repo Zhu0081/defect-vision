@@ -2,10 +2,28 @@
 
 **面向工业视觉的端到端质检原型。** 从图像采集、标注、训练，到 CPU 推理、检测记录、网页与 Windows 上位机复核。无需 GPU 即可体验工程链路。
 
-[English](docs/README.en.md) · [快速体验](#快速体验模拟模式) · [真实模型与实验](#结果如实汇报) · [钢带复核](docs/steel-station.md) · [API](docs/API_快速开始.md)
+[English](docs/README.en.md) · [快速体验](#快速体验模拟模式) · [Windows 便携版](docs/windows-release.md) · [自定义模型](docs/custom-model.md) · [可靠性验证](docs/validation.md) · [钢带复核](docs/steel-station.md) · [API](docs/API_快速开始.md)
 
 ![CI](https://github.com/Zhu0081/defect-vision/actions/workflows/ci.yml/badge.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+
+## 真实模型检测复测
+
+
+
+本次复测来自实际 ONNX CPU 推理，不是 Mock。2026-12-31 使用部署的 1280 输入模型（指纹 `8681c7f726d5`），阈值 0.25，在原有 15 张跨工件测试照片上复测：
+
+| 指标 | 结果 |
+|---|---|
+| 整图判定 | 6/6 缺陷图、9/9 良品图正确 |
+| 同类一对一缺陷框匹配（IoU ≥ 0.50） | 11/12 真值匹配；13 个预测 |
+| 实例级误报 / 漏检 | 2 / 1 |
+
+**纸面人工笔迹模拟、同一光照、小样本，不代表工业现场精度。** 整图判为 NG 不等于每条缺陷都正确识别。[完整复测记录](reports/heldout_rerun_2026-12-31.md) · [逐图数据](reports/heldout_rerun_2026-12-31.csv)
+
+### 跨材质与光照压力测试
+
+同一纸面模型在本地 NEU-DET 验证集 60 张钢带划痕图上**全部漏检**；项目原有独立钢带复核模型在该开发验证集识别出 60/60 张（匹配划痕 105/121，无良品样本）。亮度 0.7× / 1.3× 扰动下纸面实例误报均增加为 3。不同材质选不同模型，真实新光照仍需实拍验证。[压力测试详情](reports/heldout_rerun_2026-12-31.md#额外鲁棒性压力测试同一日)
 
 ## 快速体验（模拟模式）
 
@@ -25,7 +43,19 @@ venv/demo/bin/python -m pip install -r requirements-demo.txt
 venv/demo/bin/python scripts/quick_demo.py
 ```
 
-真实推理请参考下方[快速开始](#快速开始)，准备兼容的 ONNX 权重；缺失权重默认拒绝启动，不会静默切成假模型。
+### Windows 免 Python 便携版
+
+[Windows 构建与下载说明](docs/windows-release.md) · [构建记录](https://github.com/Zhu0081/defect-vision/actions/workflows/windows-package.yml)
+
+项目提供 Windows x64 自动打包和实物程序接口测试流程；在对应构建成功后可获取便携 ZIP，解压后双击 DefectVision.exe。无需安装 Python、Docker 或数据库。首次使用前请确认构建成功；未发布 Release 时只能下载构建 Artifact。
+
+### 导入自己的模型
+
+推荐使用桌面启动器选择本地可信 ONNX 权重（兼容 YOLOv8/YOLO11 原始检测或分割输出）。支持识别固定输入尺寸与模型类别名，启动与推理检查严格：格式不符或推理失败不给出质检判断，不会偷偷变成 Mock。[模型兼容范围与配置](docs/custom-model.md)
+
+### 验证自己的产品
+
+[验证工具及 CSV 模板](docs/validation.md) 支持按工件分组、重复样本与标签检查、不同材质/光源分层统计、图像级和实例级 FN/FP。不会把空分母当作 0% 或把同一工件的重复照片当作独立工件。真实推理其他启动方式见[快速开始](#快速开始)。
 
 ## 钢带六类缺陷复核
 

@@ -4,6 +4,12 @@
 
 An end-to-end industrial surface inspection prototype: image acquisition and annotation, YOLO segmentation, CPU inference with ONNX Runtime, FastAPI, SQLite/PostgreSQL inspection records, and web/Windows review clients.
 
+## Recorded real inference
+
+
+
+Actual CPU model output on the existing 15-paper-image held-out test, not mock predictions. At confidence 0.25, all 6 defect images and 9 good images were correctly classified. Same-class bounding-box matching at IoU ≥ 0.50 found 11 of 12 annotated defects, with 2 extra predictions. The small, single-lighting paper simulation cannot establish industrial accuracy. [Detailed rerun (Chinese)](../reports/heldout_rerun_2026-12-31.md).
+
 ## Try it without model weights
 
 1. [Download the repository ZIP](https://github.com/Zhu0081/defect-vision/archive/refs/heads/main.zip) and extract it.
@@ -19,6 +25,14 @@ venv/demo/bin/python scripts/quick_demo.py
 ```
 
 **Mock mode is not trained-model inference.** The example images are synthetic; the mock detector produces reproducible artificial results from image content, not actual defect measurements. The application runs on loopback with a temporary SQLite database, separate from any real records; it does not call a hosted language model.
+
+## Use your own compatible model and evaluate it
+
+- [Windows portable build and download instructions](windows-release.md)
+- [Custom YOLO ONNX compatibility and configuration](custom-model.md)
+- [Dataset validation by workpiece, material and lighting](validation.md)
+
+A separate domain test on 60 NEU-DET steel-scratch images produced no detections with the paper-mark model; the existing dedicated steel review model detected scratch images in 60/60 cases on that development set (105/121 boxes matched, no good images). This demonstrates why material-specific validation and models are necessary, not industrial production accuracy.
 
 ## Real inference and evidence
 

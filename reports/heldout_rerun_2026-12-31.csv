@@ -1,0 +1,16 @@
+name,actual,pred,matched,ms
+card_p022_good_001.jpg,0,0,0,544.6
+card_p022_good_002.jpg,0,0,0,401.8
+card_p022_good_003.jpg,0,0,0,376
+card_p022_scratch_001.jpg,2,2,2,434.7
+card_p022_scratch_002.jpg,2,2,2,405.5
+card_p023_good_001.jpg,0,0,0,316.2
+card_p023_good_002.jpg,0,0,0,291.1
+card_p023_good_003.jpg,0,0,0,342.7
+card_p023_scratch_001.jpg,2,2,2,386.1
+card_p023_scratch_002.jpg,2,2,1,377.3
+card_p024_good_001.jpg,0,0,0,288.1
+card_p024_good_002.jpg,0,0,0,345.2
+card_p024_good_003.jpg,0,0,0,321.2
+card_p024_scratch_001.jpg,2,2,2,445.4
+card_p024_scratch_002.jpg,2,3,2,578

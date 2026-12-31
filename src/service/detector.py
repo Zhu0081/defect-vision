@@ -13,7 +13,11 @@
 
 from __future__ import annotations
 
+import ast
+import json
 import os
+import re
+from collections.abc import Sequence
 
 import hashlib
 import random
@@ -23,6 +27,94 @@ from pathlib import Path
 import numpy as np
 
 LABELS = ["scratch", "stain", "missing", "deform"]
+
+
+class ModelContractError(RuntimeError):
+    """Model input/output cannot be interpreted reliably by this detector."""
+
+
+def _validate_labels(labels: Sequence[str]) -> tuple[str, ...]:
+    if not 1 <= len(labels) <= 256:
+        raise ModelContractError("类别数必须在 1～256 之间")
+    result = tuple(label.strip() if isinstance(label, str) else "" for label in labels)
+    if any(not re.fullmatch(r"[\w .()-]{1,32}", label) for label in result):
+        raise ModelContractError("类别名必须为 1～32 字符（文字、数字、空格、下划线、圆括号、点或横线）")
+    if len(set(result)) != len(result):
+        raise ModelContractError("类别名必须唯一，顺序须与模型训练中的类别编号一致")
+    return result
+
+
+def _metadata_literal(value: str):
+    if len(value) > 32768:
+        raise ModelContractError("模型元数据太长")
+    try:
+        return json.loads(value)
+    except (ValueError, RecursionError):
+        try:
+            return ast.literal_eval(value)
+        except (ValueError, SyntaxError, RecursionError) as exc:
+            raise ModelContractError("无法解析模型元数据；请重新导出兼容模型") from exc
+
+
+def _model_labels(metadata: dict[str, str], explicit: Sequence[str] | str | None,
+                  require_labels: bool) -> tuple[str, ...]:
+    """Prefer explicit class-ID order; otherwise use Ultralytics names metadata."""
+    env = os.getenv("DV_CLASS_NAMES", "").strip()
+    raw = explicit if explicit is not None else (env or None)
+    if raw is not None:
+        return _validate_labels(raw.split(",") if isinstance(raw, str) else raw)
+    if metadata.get("names"):
+        names = _metadata_literal(metadata["names"])
+        if isinstance(names, dict):
+            # Keys are numeric IDs, not insertion order. Reject gaps or aliases.
+            try:
+                numbered = {int(key): value for key, value in names.items()
+                            if type(key) is int or (isinstance(key, str) and key.isdecimal())}
+            except ValueError as exc:
+                raise ModelContractError("模型 names 元数据类别编号无效") from exc
+            if len(numbered) != len(names) or set(numbered) != set(range(len(numbered))):
+                raise ModelContractError("模型 names 元数据类别编号必须从 0 连续排列")
+            return _validate_labels([numbered[i] for i in range(len(numbered))])
+        if isinstance(names, (tuple, list)):
+            return _validate_labels(names)
+        raise ModelContractError("模型 names 元数据必须为类别列表或编号到名称的映射")
+    if require_labels:
+        raise ModelContractError("模型没有 names 元数据，请按训练类别编号顺序填写 DV_CLASS_NAMES")
+    # Compatibility with old Defect Vision exports that lack metadata.
+    return tuple(LABELS)
+
+
+def _static_dim(value) -> int | None:
+    # ONNX Runtime uses symbolic strings/None for dynamic dimensions.
+    return value if type(value) is int else None
+
+
+def _validate_dim(value, expected: int, field: str) -> None:
+    dim = _static_dim(value)
+    if dim is not None and dim != expected:
+        raise ModelContractError(f"{field} 需要 {expected}，模型中为 {dim}")
+
+
+def _resolve_input(inp, imgsz: int | None, require_size: bool) -> int:
+    if inp.type != "tensor(float)" or len(inp.shape) != 4:
+        raise ModelContractError("仅支持 float32 NCHW 输入 [1,3,H,W]")
+    _validate_dim(inp.shape[0], 1, "输入 batch")
+    _validate_dim(inp.shape[1], 3, "输入通道数")
+    h, w = (_static_dim(x) for x in inp.shape[2:])
+    if h is not None and w is not None and h != w:
+        raise ModelContractError("目前仅支持正方形输入，请以正方形 imgsz 重新导出模型")
+    configured = imgsz if imgsz is not None else os.getenv("DV_IMGSZ", "").strip() or None
+    if configured is None and h is None and w is None and require_size:
+        raise ModelContractError("动态输入模型须填写实际训练/推理尺寸 DV_IMGSZ")
+    try:
+        chosen = int(configured) if configured is not None else h or w or 1280
+    except (TypeError, ValueError) as exc:
+        raise ModelContractError("DV_IMGSZ 必须是整数") from exc
+    if not 32 <= chosen <= 2048 or chosen % 32:
+        raise ModelContractError("输入尺寸须为 32～2048 之间且为 32 的倍数")
+    _validate_dim(inp.shape[2], chosen, "输入高度")
+    _validate_dim(inp.shape[3], chosen, "输入宽度")
+    return chosen
 
 
 def _sha256_prefix(path: Path, n: int = 12) -> str:
@@ -54,6 +146,8 @@ class Detection:
 class BaseDetector:
     name: str = "base"
     is_mock: bool = False
+    labels: tuple[str, ...] = tuple(LABELS)
+    model_type: str | None = None
     # 可追溯字段：老版本没有，统一按 None 处理（查询端显示「未知」，不做推断）
     model_sha: str | None = None
     imgsz: int | None = None
@@ -75,6 +169,7 @@ class MockDetector(BaseDetector):
 
     name = "mock-v0"
     is_mock = True
+    model_type = "mock"
 
     def predict(self, img: np.ndarray, conf: float | None = None) -> list[Detection]:
         h, w = img.shape[:2]
@@ -126,18 +221,22 @@ class OnnxDetector(BaseDetector):
         python -c "from ultralytics import YOLO; YOLO('runs/segment/baseline_v4/weights/best.pt')\
             .export(format='onnx', imgsz=1280, opset=12, simplify=True, nms=False, device='cpu')"
 
-    没装 onnxruntime、或模型文件不存在时，build_detector() 会回退到 MockDetector。
+    模型不可用默认拒绝启动；只有显式 DV_ALLOW_MOCK=1 才能回退 MockDetector。
     """
 
     name = "onnx-cpu"
 
     def __init__(self, model_path: Path, conf: float = 0.25,
-                 imgsz: int = int(os.getenv("DV_IMGSZ", "1280"))) -> None:
+                 imgsz: int | None = None, labels: Sequence[str] | str | None = None) -> None:
         import onnxruntime as ort  # 延迟导入：没装也不影响其它功能
 
         self.conf = conf
-        self.imgsz = imgsz
         self.model_path = Path(model_path)
+        if self.model_path.suffix.lower() != ".onnx" or not self.model_path.is_file():
+            raise ModelContractError("请选择本地单文件 .onnx 模型")
+        byte_limit = 512 * 1024 * 1024
+        if not 0 < self.model_path.stat().st_size <= byte_limit:
+            raise ModelContractError("ONNX 模型文件必须非空且不超过 512 MiB")
         # 线程数是这台机器上最便宜的优化：默认用满 20 线程反而更慢。
         # 实测 1280 输入 p50：1 线程 1062ms / 4 线程 402ms / 8 线程 265ms / 20 线程 385ms。
         # 20 核里 8 个 P 核 + 12 个 E 核，线程开满后调度器把活分给慢核，同步等待成了瓶颈。
@@ -145,18 +244,100 @@ class OnnxDetector(BaseDetector):
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = n_threads
         opts.inter_op_num_threads = 1
+        # Load bytes instead of a model path: no external-weight path lookup and
+        # the recorded SHA describes the exact single-file snapshot that runs.
+        with self.model_path.open("rb") as stream:
+            model_bytes = stream.read(byte_limit + 1)
+        if not 0 < len(model_bytes) <= byte_limit:
+            raise ModelContractError("ONNX 模型文件大小异常")
         self.session = ort.InferenceSession(
-            str(self.model_path), opts, providers=["CPUExecutionProvider"]
+            model_bytes, opts, providers=["CPUExecutionProvider"]
         )
-        inp = self.session.get_inputs()[0]
+        metadata = self.session.get_modelmeta().custom_metadata_map or {}
+        task = metadata.get("task", "").lower()
+        if task and task not in {"detect", "segment"}:
+            raise ModelContractError("仅支持 YOLO 检测或分割模型，不支持分类、姿态、OBB 等")
+        args = metadata.get("args")
+        if args:
+            parsed = _metadata_literal(args)
+            if isinstance(parsed, dict) and (parsed.get("nms") or parsed.get("end2end")):
+                raise ModelContractError("不支持内置 NMS / end-to-end 输出，请以 nms=False 导出")
+        require_labels = os.getenv("DV_REQUIRE_MODEL_LABELS", "").strip().lower() in {"1", "true", "yes", "on"}
+        self.labels = _model_labels(metadata, labels, require_labels)
+        inputs = self.session.get_inputs()
+        if len(inputs) != 1:
+            raise ModelContractError("仅支持单张图像、单输入模型")
+        inp = inputs[0]
+        self.imgsz = _resolve_input(inp, imgsz, require_labels)
         self.input_name = inp.name
-        self.name = f"onnx:{self.model_path.name}"
+        self.name = f"onnx:{self.model_path.name[:59]}"
         self.threads = n_threads
+        outputs = self.session.get_outputs()
+        if len(outputs) not in {1, 2} or len(outputs[0].shape) != 3:
+            raise ModelContractError("需要原始 YOLO 输出 [1,4+nc(+nm),N]；分割另有 mask 原型输出")
+        self.model_type = "segment" if len(outputs) == 2 else "detect"
+        if task and task != self.model_type:
+            raise ModelContractError("模型任务元数据与输出张量数量不一致")
+        if len(outputs) == 2 and len(outputs[1].shape) != 4:
+            raise ModelContractError("分割 mask 原型输出应为 [1,nm,H,W]")
+        for output in outputs:
+            if output.type != "tensor(float)":
+                raise ModelContractError("目前仅支持 float32 输出")
+            _validate_dim(output.shape[0], 1, "输出 batch")
+        if len(outputs) == 1:
+            _validate_dim(outputs[0].shape[1], 4 + len(self.labels), "输出通道数（请核对类别数和格式）")
+        else:
+            nm = _static_dim(outputs[1].shape[1])
+            if nm is not None:
+                _validate_dim(outputs[0].shape[1], 4 + len(self.labels) + nm, "分割输出通道数（请核对类别数和格式）")
+            for dim in outputs[1].shape[2:]:
+                size = _static_dim(dim)
+                if size is not None and not 1 <= size <= 512:
+                    raise ModelContractError("mask 原型尺寸必须在 1～512 之间")
+        # Validate concrete output shapes and scores before reporting healthy.
+        # A zero-input smoke check proves format compatibility, never accuracy.
+        sample = np.zeros((1, 3, self.imgsz, self.imgsz), dtype=np.float32)
+        self._validated_outputs(self.session.run(None, {self.input_name: sample}))
         # 模型内容摘要（sha256 前 12 位）。
         # 为什么不用文件名：每次训练导出的都叫 best.onnx，文件名一样内容完全不同。
         # 11.6 MB 读一遍几十毫秒，只在启动时算一次，换来的能力是
         # 「这条检测记录到底是哪版权重跑出来的」以后能查。
-        self.model_sha = _sha256_prefix(self.model_path)
+        self.model_sha = hashlib.sha256(model_bytes).hexdigest()[:12]
+
+    def _validated_outputs(self, outs) -> tuple[np.ndarray, np.ndarray | None]:
+        expected_outputs = 2 if self.model_type == "segment" else 1
+        if len(outs) != expected_outputs:
+            raise ModelContractError("模型输出数量异常")
+        raw = np.asarray(outs[0])
+        if raw.ndim != 3 or raw.shape[0] != 1:
+            raise ModelContractError("预测输出必须是 [1,4+nc(+nm),N]")
+        proto = None
+        nm = 0
+        if expected_outputs == 2:
+            masks = np.asarray(outs[1])
+            if masks.ndim != 4 or masks.shape[0] != 1:
+                raise ModelContractError("mask 原型必须是 [1,nm,H,W]")
+            nm, ph, pw = masks.shape[1:]
+            if not 1 <= nm <= 128 or not 1 <= ph == pw <= 512:
+                raise ModelContractError("mask 原型通道数或正方形尺寸不兼容")
+            if not np.isfinite(masks).all():
+                raise ModelContractError("mask 原型包含 NaN/Inf，未生成判定")
+            proto = masks[0]
+        nc = len(self.labels)
+        if raw.shape[1] != 4 + nc + nm or not 1 <= raw.shape[2] <= 500_000:
+            raise ModelContractError(
+                f"预测输出 {raw.shape} 不匹配 {nc} 个类别、{nm} 个 mask 系数。"
+                "请检查类别顺序、nms=False 及 [1,C,N] 格式。"
+            )
+        pred = raw[0].T
+        if not np.isfinite(pred).all():
+            raise ModelContractError("预测输出包含 NaN/Inf，未生成判定")
+        scores = pred[:, 4:4 + nc]
+        if scores.min() < -1e-6 or scores.max() > 1.000001:
+            raise ModelContractError("类别分数不在 [0,1]；需要已经 sigmoid 的原始 YOLO 输出")
+        if (pred[:, 2:4] < 0).any():
+            raise ModelContractError("预测框宽高为负，模型输出格式不兼容")
+        return pred, proto
 
     # -- 预处理 ------------------------------------------------------
     def _letterbox(self, img: np.ndarray) -> tuple[np.ndarray, float, int, int]:
@@ -169,7 +350,7 @@ class OnnxDetector(BaseDetector):
 
         h, w = img.shape[:2]
         r = min(self.imgsz / h, self.imgsz / w)
-        nh, nw = int(round(h * r)), int(round(w * r))
+        nh, nw = max(1, int(round(h * r))), max(1, int(round(w * r)))
         resized = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
         canvas = np.full((self.imgsz, self.imgsz, 3), 114, dtype=np.uint8)
         top, left = (self.imgsz - nh) // 2, (self.imgsz - nw) // 2
@@ -185,14 +366,9 @@ class OnnxDetector(BaseDetector):
         blob = np.transpose(blob, (2, 0, 1))[None]            # HWC -> NCHW
 
         outs = self.session.run(None, {self.input_name: blob})
-        pred = np.asarray(outs[0])[0].T           # (4+nc+32, N) -> (N, ...)
-        protos = np.asarray(outs[1])[0] if len(outs) > 1 else None
-
-        nc = len(LABELS)
-        if pred.shape[1] < 4 + nc:
-            raise RuntimeError(f"模型输出只有 {pred.shape[1]} 列，装不下 {nc} 个类别")
-
-        cls_scores = pred[:, 4 : 4 + nc]
+        pred, protos = self._validated_outputs(outs)
+        nc = len(self.labels)
+        cls_scores = np.clip(pred[:, 4 : 4 + nc], 0.0, 1.0)
         cls = cls_scores.argmax(axis=1)
         score = cls_scores[np.arange(len(pred)), cls]
 
@@ -227,7 +403,7 @@ class OnnxDetector(BaseDetector):
             )
             out.append(
                 Detection(
-                    label=LABELS[idx] if 0 <= idx < len(LABELS) else f"cls{idx}",
+                    label=self.labels[idx],
                     score=round(float(score[k]), 3),
                     box=(round(ox1, 4), round(oy1, 4), round(ox2, 4), round(oy2, 4)),
                     polygon=rings[0] if rings else None,
@@ -396,7 +572,7 @@ def _mock_allowed() -> bool:
 
 
 def build_detector(model_path: Path, conf: float = 0.25,
-                   imgsz: int = int(os.getenv("DV_IMGSZ", "1280"))) -> BaseDetector:
+                   imgsz: int | None = None, labels: Sequence[str] | str | None = None) -> BaseDetector:
     """加载真模型。加载不上时：默认**直接抛错退出**，只有显式允许才退回 Mock。"""
 
     def _fallback(reason: str) -> BaseDetector:
@@ -413,7 +589,7 @@ def build_detector(model_path: Path, conf: float = 0.25,
     if not Path(model_path).exists():
         return _fallback(f"找不到模型文件 {model_path}")
     try:
-        det = OnnxDetector(model_path, conf=conf)
+        det = OnnxDetector(model_path, conf=conf, imgsz=imgsz, labels=labels)
         print(f"[detector] 已加载 {model_path.name}（sha {det.model_sha}）")
         return det
     except ImportError:
