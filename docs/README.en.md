@@ -4,15 +4,15 @@
 
 An end-to-end industrial surface inspection prototype: image acquisition and annotation, YOLO segmentation, CPU inference with ONNX Runtime, FastAPI, SQLite/PostgreSQL inspection records, and web/Windows review clients.
 
-## Recorded real inference
+## Real hot-rolled steel defect review
 
+Six defect types: crazing, inclusion, patches, pitted surfaces, rolled-in scale and scratches. Uses the NEU-DET benchmark; the existing dedicated review model was evaluated on 360 development-validation images (345 matching predicted label sets; no good-part examples). This is not independent field accuracy.
 
-
-Actual CPU model output on the existing 15-paper-image held-out test, not mock predictions. At confidence 0.25, all 6 defect images and 9 good images were correctly classified. Same-class bounding-box matching at IoU ≥ 0.50 found 11 of 12 annotated defects, with 2 extra predictions. The small, single-lighting paper simulation cannot establish industrial accuracy. [Detailed rerun (Chinese)](../reports/heldout_rerun_2026-12-31.md).
+[Original NEU dataset and sample images](https://faculty.neu.edu.cn/songkc/en/zdylm/263270/list/index.htm) · [Steel station](steel-station.md) · [Training and validation](steel-six.md) · [Per-image results](../reports/steel_six_v2.csv). Dataset authors: Kechen Song and Yunhui Yan et al., Northeastern University. Third-party sample images and model weights are not redistributed here.
 
 ## Try it without model weights
 
-1. [Download the repository ZIP](https://github.com/Zhu0081/defect-vision/archive/refs/heads/main.zip) and extract it.
+1. From the current repository branch select **Code → Download ZIP**, then extract it.
 2. Install Python 3.11 (recommended). On Windows, double-click `demo.bat`. The first run installs lightweight dependencies into its own environment.
 3. In the browser, select a built-in synthetic sample, run inspection, view the saved result, and generate a template report.
 
@@ -35,6 +35,10 @@ venv/demo/bin/python scripts/quick_demo.py
 A separate domain test on 60 NEU-DET steel-scratch images produced no detections with the paper-mark model; the existing dedicated steel review model detected scratch images in 60/60 cases on that development set (105/121 boxes matched, no good images). This demonstrates why material-specific validation and models are necessary, not industrial production accuracy.
 
 ## Real inference and evidence
+
+### Paper-mark simulation: actual ONNX rerun
+
+Actual CPU model output on the existing 15-paper-image held-out test, not mock predictions. At confidence 0.25, all 6 defect images and 9 good images were correctly classified. Same-class bounding-box matching at IoU ≥ 0.50 found 11 of 12 annotated defects, with 2 extra predictions. The small, single-lighting paper simulation cannot establish industrial accuracy. [Detailed rerun (Chinese)](../reports/heldout_rerun_2026-12-31.md).
 
 - [Model experiments and operational limits (Chinese)](../README.md#结果如实汇报)
 - [Steel surface defect review](steel-station.md)
