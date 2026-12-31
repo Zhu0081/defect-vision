@@ -1,9 +1,31 @@
-# 工业表面缺陷检测 · 端到端 Demo
+# Defect Vision · 工业表面缺陷检测
 
-用一台笔记本，从零做一套能跑的工业视觉质检系统（**训练与推理刻意只用 CPU**，对齐产线工控机）：
-**手机拍 → 标注 → 训练 → 导出 ONNX → FastAPI 服务 → PostgreSQL 落库 → 网页演示 → 大模型生成质检报告**。
+**面向工业视觉的端到端质检原型。** 从图像采集、标注、训练，到 CPU 推理、检测记录、网页与 Windows 上位机复核。无需 GPU 即可体验工程链路。
 
-全部在 CPU 上跑通，不依赖 GPU、不依赖付费数据集、不需要开发板。
+[English](docs/README.en.md) · [快速体验](#快速体验模拟模式) · [真实模型与实验](#结果如实汇报) · [钢带复核](docs/steel-station.md) · [API](docs/API_快速开始.md)
+
+![CI](https://github.com/Zhu0081/defect-vision/actions/workflows/ci.yml/badge.svg)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+
+## 快速体验（模拟模式）
+
+**不需要数据集、模型权重、Docker、PostgreSQL 或 AI API Key。**
+
+1. [下载项目 ZIP](https://github.com/Zhu0081/defect-vision/archive/refs/heads/main.zip)，解压。
+2. Windows：安装 Python 3.11（建议），双击根目录 **demo.bat**。首次会创建独立环境、下载轻量运行依赖。
+3. 浏览器自动打开后，点击「载入样图 A / B」→「开始检测」。可以查看框、模拟判定、历史记录及规则质检报告。
+
+> **重要：** 这里使用 Mock 检测器，合成样图与预测框不必对应。它演示真实应用的接口、界面、落库和报告流程，**不是训练模型的准确率展示**。演示只监听本机，使用独立临时 SQLite 数据库，不改真实记录、不调用外部大模型，退出服务时自动清理临时数据。
+
+Linux / macOS：
+
+```sh
+python -m venv venv/demo
+venv/demo/bin/python -m pip install -r requirements-demo.txt
+venv/demo/bin/python scripts/quick_demo.py
+```
+
+真实推理请参考下方[快速开始](#快速开始)，准备兼容的 ONNX 权重；缺失权重默认拒绝启动，不会静默切成假模型。
 
 ## 钢带六类缺陷复核
 
@@ -194,7 +216,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-**23 个用例**，覆盖健康检查、页面、空文件 / 非图片 / 超大文件三种拒绝路径、落库后能查回来、
+**接口回归测试**，覆盖健康检查、页面、空文件 / 非图片 / 超大文件三种拒绝路径、落库后能查回来、
 轮廓与多段轮廓往返、老数据回退、统计分母、模型指纹、令牌校验、404。
 
 **不依赖真模型**（测试夹具显式设了 `DV_ALLOW_MOCK=1`），也不写脏你的真实数据
@@ -274,7 +296,7 @@ defect-vision/
 │   └── csharp/DefectVision.UI/  # WinForms 上位机：选图、检测、画轮廓、批量、历史
 ├── tests/
 │   ├── conftest.py              # 临时库 + 临时上传目录 + 强制 Mock 模型
-│   └── test_api.py              # 23 个接口回归用例
+│   └── test_api.py              # 接口回归用例
 ├── data/yolo/data.yaml          # 数据集配置（由 prepare.py 生成）
 ├── docker-compose.yml           # 应用 + PostgreSQL 一键启动
 ├── Dockerfile
@@ -366,7 +388,7 @@ if len(raw) > LIMIT: raise 413
 
 ### 7. 有回归测试，且不依赖真模型
 
-`tests/` 下 **23** 个 pytest 用例，覆盖健康检查、页面、三种拒绝路径（空文件 / 非图片 / 超大）、
+`tests/` 下 pytest 回归用例，覆盖健康检查、页面、三种拒绝路径（空文件 / 非图片 / 超大）、
 落库后能查回来、轮廓与多段轮廓往返、老数据回退、统计分母、模型指纹、令牌校验、404。
 
 两个设计点：

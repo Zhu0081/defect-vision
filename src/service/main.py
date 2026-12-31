@@ -290,7 +290,8 @@ async def make_ai_report(iid: int, force: bool = False) -> schemas.AiReportOut:
         raise HTTPException(status_code=404, detail=f"没有 id={iid} 的记录")
 
     # 已经生成过就直接返回，不重复花钱
-    if row.get("ai_report") and not force:
+    if (row.get("ai_report") and not force
+            and (not row.get("is_mock") or "Mock 模拟报告（非真实检测）" in row["ai_report"])):
         log.info("[report] id=%s 命中缓存（source=%s）", iid, row.get("ai_report_source"))
         return schemas.AiReportOut(
             inspection_id=iid,

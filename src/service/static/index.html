@@ -45,6 +45,9 @@
   }
   .drop:hover,.drop.over{border-color:var(--accent); background:#f0fdfa}
   .drop .big{font-size:15px; font-weight:600; color:#334155}
+  .demo-samples{margin-top:12px;padding:12px;background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;color:#9a3412;font-size:12px;line-height:1.5}
+  .demo-samples button{width:auto;margin-top:8px;padding:8px 12px;background:#fff;color:#9a3412;border:1px solid #fdba74;font-size:13px}
+  .demo-samples button:hover:not(:disabled){background:#ffedd5}
   .drop .hint{font-size:12.5px; color:var(--muted); margin-top:6px}
 
   /* frame 收缩到图片本身的大小，overlay 才能和图片严格对齐（百分比定位不会偏） */
@@ -203,6 +206,12 @@
       <div class="hint">jpg / png，单张 ≤ 10 MB</div>
     </div>
     <input id="file" type="file" accept="image/*" hidden>
+    <div id="demo-samples" class="demo-samples" hidden>
+      <strong>模拟体验 · 无需准备图片</strong><br>
+      内置合成工件，仅用于验证上传、检测界面和历史记录；模拟框与划痕不一定对应，不代表真实检测能力。
+      <div><button id="sample-a" type="button">载入样图 A</button>
+      <button id="sample-b" type="button">载入样图 B</button></div>
+    </div>
 
     <div id="stage" class="stage" style="display:none">
       <div class="frame">
@@ -350,7 +359,9 @@ async function loadHealth(){
     const chip = $('chip');
     chip.textContent = (j.is_mock ? '⚠ Mock 模型（结果是假的）' : '● 真模型 ' + j.model_name) + ' · ' + j.db;
     chip.className = 'chip ' + (j.is_mock ? 'mock' : 'real');
+    $('demo-samples').hidden = !j.is_mock;
   }catch(e){
+    $('demo-samples').hidden = true;
     $('chip').textContent = '⚠ 服务未响应';
     $('chip').className = 'chip mock';
   }
@@ -363,6 +374,17 @@ function setFile(f){
   if(!f) return;
   if(!f.type.startsWith('image/')){ $('msg').textContent = '请选择图片文件'; $('msg').className='msg err'; return; }
   picked = f;
+  lastId = null;
+  $('verdict').className = 'verdict';
+  $('verdict').textContent = '等待检测';
+  ['s-n','s-max','s-ms','s-model','json'].forEach(id => $(id).textContent = '—');
+  $('items-wrap').innerHTML = '<div class="empty">检测后这里会列出每个缺陷的位置和置信度</div>';
+  $('ai').disabled = true;
+  $('ai').classList.add('is-off');
+  $('ai').textContent = '生成 AI 报告';
+  $('ai-box').style.display = 'none';
+  $('ai-box').innerHTML = '';
+  if($('preview').src.startsWith('blob:')) URL.revokeObjectURL($('preview').src);
   $('preview').src = URL.createObjectURL(f);
   $('stage').style.display = 'block';
   $('overlay').innerHTML = '';
@@ -379,6 +401,39 @@ $('file').onchange = e => setFile(e.target.files[0]);
   e.preventDefault(); $('drop').classList.remove('over');
 }));
 $('drop').addEventListener('drop', e => setFile(e.dataTransfer.files[0]));
+
+// Built-in synthetic samples are created locally; no external image download.
+function loadSample(variant){
+  const canvas = document.createElement('canvas');
+  canvas.width = 640; canvas.height = 320;
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createLinearGradient(0, 0, 0, 320);
+  gradient.addColorStop(0, '#718096');
+  gradient.addColorStop(.5, '#b9c1c8');
+  gradient.addColorStop(1, '#7b8791');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 640, 320);
+  for(let y=0; y<320; y+=2){
+    ctx.fillStyle = y % 8 === 0 ? '#ffffff16' : '#2637460e';
+    ctx.fillRect(0, y, 640, 1);
+  }
+  if(variant === 'A'){
+    ctx.strokeStyle = '#36434f';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(145, 195); ctx.lineTo(375, 85); ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(385, 246); ctx.lineTo(499, 165); ctx.stroke();
+  }else{
+    ctx.fillStyle = '#5c6773';
+    ctx.fillRect(270, 102, 37, 56);
+    ctx.fillRect(480, 181, 22, 62);
+  }
+  canvas.toBlob(blob => {
+    if(blob) setFile(new File([blob], 'synthetic-' + variant + '.png', {type:'image/png'}));
+  }, 'image/png');
+}
+$('sample-a').addEventListener('click', () => loadSample('A'));
+$('sample-b').addEventListener('click', () => loadSample('B'));
 
 /* ---------- 检测 ---------- */
 $('go').onclick = async () => {
@@ -426,7 +481,7 @@ function render(j, opts){
     if(j.imgsz)           fp.push(j.imgsz + ' 输入');
     if(j.conf_thr != null) fp.push('阈值 ' + (+j.conf_thr).toFixed(2));
   }
-  v.innerHTML = (j.verdict === 'ok' ? 'OK 良品' : 'NG 不良')
+  v.innerHTML = (j.is_mock ? '模拟 · ' : '') + (j.verdict === 'ok' ? 'OK 良品' : 'NG 不良')
               + '<small>' + j.n_defects + ' 处缺陷 · '
               + (replay ? '历史记录（未重新推理）'
                         : '判定阈值 ' + (+$('conf').value).toFixed(2)) + '</small>'
@@ -528,7 +583,7 @@ async function loadHistory(){  try{
       '<div class="card" data-iid="' + r.id + '" title="点击回放这条记录（读数据库，不重新推理）">'
       + '<img src="/image/' + r.id + '" loading="lazy" alt="">'
       + '<div class="meta"><b class="' + (r.verdict || '') + '">'
-      + ((r.verdict === 'ok') ? 'OK 良品' : 'NG 不良') + ' · ' + (r.n_defects ?? 0) + ' 处</b>'
+      + (r.is_mock ? '模拟 · ' : '') + ((r.verdict === 'ok') ? 'OK 良品' : 'NG 不良') + ' · ' + (r.n_defects ?? 0) + ' 处</b>'
       + '#' + r.id + ' · ' + (r.light || '—') + '<br>'
       + fmtLocal(r.created_at)
       + '</div>'
