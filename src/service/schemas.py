@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class DefectItem(BaseModel):
-    label: str = Field(..., description="缺陷类别：scratch / stain / missing / deform")
+    label: str = Field(..., description="模型配置的缺陷类别名")
     score: float = Field(..., ge=0, le=1, description="置信度 0~1")
     box: list[float] = Field(
         ...,
@@ -53,6 +53,10 @@ class HealthResponse(BaseModel):
     model_name: str
     is_mock: bool
     upload_dir: str
+    model_type: str | None = None
+    class_names: list[str] = Field(default_factory=list)
+    imgsz: int | None = None
+    model_sha: str | None = None
 
 
 class RecordItem(BaseModel):

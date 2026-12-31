@@ -181,6 +181,16 @@ def template_report(facts: dict[str, Any]) -> str:
     """规则模板报告：和大模型输出同结构，保证前端渲染一致。"""
     n = facts["n_defects"]
     verdict_cn = "NG 不良" if facts["verdict"] == "ng" else "OK 良品"
+    if facts["is_mock"]:
+        return (
+            "### 判定结论 · Mock 模拟报告（非真实检测）\n"
+            f"模拟判定：{verdict_cn}；模拟缺陷数：{n}。\n\n"
+            "### 缺陷情况\n模拟缺陷框不是对图像的真实测量。\n\n"
+            "### 风险提示\n"
+            "这些结果由假检测器生成，只用于验证系统流程，不能作为质量结论。\n\n"
+            "### 建议动作\n"
+            "请加载真实模型并使用经过验证的工件图再进行质检；不得依据此报告放行或判废。"
+        )
     risk, action = _risk_level(float(facts["max_score"]), n)
 
     if n:
@@ -248,8 +258,8 @@ async def generate_report(
     facts = build_facts(record, summary)
     t0 = time.perf_counter()
 
-    if not config.LLM_API_KEY:
-        log.info("[llm] 未配置 DV_LLM_API_KEY，使用规则模板")
+    if facts["is_mock"] or not config.LLM_API_KEY:
+        log.info("[llm] Mock 或未配置 DV_LLM_API_KEY，使用规则模板")
         return ReportResult(
             text=template_report(facts),
             source="template",

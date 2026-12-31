@@ -1,21 +1,58 @@
-# 工业表面缺陷检测 · 端到端 Demo
+# Defect Vision · 工业表面缺陷检测
 
-用一台笔记本，从零做一套能跑的工业视觉质检系统（**训练与推理刻意只用 CPU**，对齐产线工控机）：
-**手机拍 → 标注 → 训练 → 导出 ONNX → FastAPI 服务 → PostgreSQL 落库 → 网页演示 → 大模型生成质检报告**。
+**面向工业视觉的端到端质检原型。** 从图像采集、标注、训练，到 CPU 推理、检测记录、网页与 Windows 上位机复核。无需 GPU 即可体验工程链路。
 
-全部在 CPU 上跑通，不依赖 GPU、不依赖付费数据集、不需要开发板。
+[English](docs/README.en.md) · [快速体验](#快速体验模拟模式) · [Windows 便携版](docs/windows-release.md) · [自定义模型](docs/custom-model.md) · [可靠性验证](docs/validation.md) · [钢带复核](#真实钢带六类缺陷检测与复核) · [API](docs/API_快速开始.md)
 
-## 钢带六类缺陷复核
+![CI](https://github.com/Zhu0081/defect-vision/actions/workflows/ci.yml/badge.svg)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
-[上位机操作](docs/steel-station.md) · [训练与验证](docs/steel-six.md) · [逐图结果](reports/steel_six_v2.csv)
+## 真实钢带六类缺陷检测与复核
+
+[东北大学 NEU-DET 官方数据集（含真实钢带样例）](https://faculty.neu.edu.cn/songkc/en/zdylm/263270/list/index.htm) · [上位机操作](docs/steel-station.md) · [训练与验证](docs/steel-six.md) · [逐图结果](reports/steel_six_v2.csv)
+
+**真实热轧钢带缺陷包括**：裂纹（crazing）、夹杂（inclusion）、斑块（patches）、麻点（pitted surface）、氧化皮压入（rolled-in scale）和划痕（scratches）。数据来源：Kechen Song、Yunhui Yan 等，东北大学 NEU surface defect database。
 
 在 Windows 上用 C# WinForms 调用 Python 推理进程，也可以从网页进入复核台。支持图片批检、视频与相机采集、逐图回看、两点标定和 CSV 导出。Modbus TCP 只读触发通过本机模拟测试。
 
 使用 NEU-DET 的 360 张开发验证图，345 张图的预测类别集合与标注完全一致。按同类 IoU ≥ 0.5 一对一匹配，963 个候选框有 633 个匹配人工标注。该数据集参与调参且没有良品，无法据此判断现场误剔率。
 
-仓库提供代码和报告，不含原始数据与训练权重。钢带功能需要先按训练说明准备模型，通用检测的 Mock 模式不提供钢带模型。第三方数据和模型的使用条件须另行核对。
+仓库提供代码和报告，不含原始数据与训练权重。钢带功能需要先按训练说明准备模型，通用检测的 Mock 模式不提供钢带模型。样例可通过上方官方页面查看和下载；本项目不重新分发第三方图片或权重。第三方数据和模型的使用条件须另行核对。
 
 ![架构](reports/figures/architecture.png)
+
+## 快速体验（模拟模式）
+
+**不需要数据集、模型权重、Docker、PostgreSQL 或 AI API Key。**
+
+1. 在当前仓库分支页面点击 **Code → Download ZIP**，解压。
+2. Windows：安装 Python 3.11（建议），双击根目录 **demo.bat**。首次会创建独立环境、下载轻量运行依赖。
+3. 浏览器自动打开后，点击「载入样图 A / B」→「开始检测」。可以查看框、模拟判定、历史记录及规则质检报告。
+
+> **重要：** 这里使用 Mock 检测器，合成样图与预测框不必对应。它演示真实应用的接口、界面、落库和报告流程，**不是训练模型的准确率展示**。演示只监听本机，使用独立临时 SQLite 数据库，不改真实记录、不调用外部大模型，退出服务时自动清理临时数据。
+
+Linux / macOS：
+
+```sh
+python -m venv venv/demo
+venv/demo/bin/python -m pip install -r requirements-demo.txt
+venv/demo/bin/python scripts/quick_demo.py
+```
+
+### Windows 免 Python 便携版
+
+[Windows 构建与下载说明](docs/windows-release.md) · [构建记录](https://github.com/Zhu0081/defect-vision/actions/workflows/windows-package.yml) · [已验证的 Windows x64 构建](https://github.com/Zhu0081/defect-vision/actions/runs/52964346948)
+
+项目提供 Windows x64 自动打包和实物程序接口测试流程；在对应构建成功后可获取便携 ZIP，解压后双击 DefectVision.exe。无需安装 Python、Docker 或数据库。首次使用前请确认构建成功；未发布 Release 时只能下载构建 Artifact。
+
+### 导入自己的模型
+
+推荐使用桌面启动器选择本地可信 ONNX 权重（兼容 YOLOv8/YOLO11 原始检测或分割输出）。支持识别固定输入尺寸与模型类别名，启动与推理检查严格：格式不符或推理失败不给出质检判断，不会偷偷变成 Mock。[模型兼容范围与配置](docs/custom-model.md)
+
+### 验证自己的产品
+
+[验证工具及 CSV 模板](docs/validation.md) 支持按工件分组、重复样本与标签检查、不同材质/光源分层统计、图像级和实例级 FN/FP。不会把空分母当作 0% 或把同一工件的重复照片当作独立工件。真实推理其他启动方式见[快速开始](#快速开始)。
+
 
 ---
 
@@ -36,6 +73,22 @@
 ---
 
 ## 结果（如实汇报）
+
+### 纸面模拟工件真实 ONNX 复测
+
+本次复测来自实际 ONNX CPU 推理，不是 Mock。2026-12-31 使用部署的 1280 输入模型（指纹 `8681c7f726d5`），阈值 0.25，在原有 15 张跨工件测试照片上复测：
+
+| 指标 | 结果 |
+|---|---|
+| 整图判定 | 6/6 缺陷图、9/9 良品图正确 |
+| 同类一对一缺陷框匹配（IoU ≥ 0.50） | 11/12 真值匹配；13 个预测 |
+| 实例级误报 / 漏检 | 2 / 1 |
+
+**纸面人工笔迹模拟、同一光照、小样本，不代表工业现场精度。** 整图判为 NG 不等于每条缺陷都正确识别。[完整复测记录](reports/heldout_rerun_2026-12-31.md) · [逐图数据](reports/heldout_rerun_2026-12-31.csv)
+
+### 跨材质与光照压力测试
+
+同一纸面模型在本地 NEU-DET 验证集 60 张钢带划痕图上**全部漏检**；项目原有独立钢带复核模型在该开发验证集识别出 60/60 张（匹配划痕 105/121，无良品样本）。亮度 0.7× / 1.3× 扰动下纸面实例误报均增加为 3。不同材质选不同模型，真实新光照仍需实拍验证。[压力测试详情](reports/heldout_rerun_2026-12-31.md#额外鲁棒性压力测试同一日)
 
 ### 模型指标
 
@@ -194,7 +247,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-**23 个用例**，覆盖健康检查、页面、空文件 / 非图片 / 超大文件三种拒绝路径、落库后能查回来、
+**接口回归测试**，覆盖健康检查、页面、空文件 / 非图片 / 超大文件三种拒绝路径、落库后能查回来、
 轮廓与多段轮廓往返、老数据回退、统计分母、模型指纹、令牌校验、404。
 
 **不依赖真模型**（测试夹具显式设了 `DV_ALLOW_MOCK=1`），也不写脏你的真实数据
@@ -274,7 +327,7 @@ defect-vision/
 │   └── csharp/DefectVision.UI/  # WinForms 上位机：选图、检测、画轮廓、批量、历史
 ├── tests/
 │   ├── conftest.py              # 临时库 + 临时上传目录 + 强制 Mock 模型
-│   └── test_api.py              # 23 个接口回归用例
+│   └── test_api.py              # 接口回归用例
 ├── data/yolo/data.yaml          # 数据集配置（由 prepare.py 生成）
 ├── docker-compose.yml           # 应用 + PostgreSQL 一键启动
 ├── Dockerfile
@@ -366,7 +419,7 @@ if len(raw) > LIMIT: raise 413
 
 ### 7. 有回归测试，且不依赖真模型
 
-`tests/` 下 **23** 个 pytest 用例，覆盖健康检查、页面、三种拒绝路径（空文件 / 非图片 / 超大）、
+`tests/` 下 pytest 回归用例，覆盖健康检查、页面、三种拒绝路径（空文件 / 非图片 / 超大）、
 落库后能查回来、轮廓与多段轮廓往返、老数据回退、统计分母、模型指纹、令牌校验、404。
 
 两个设计点：
